@@ -1,5 +1,5 @@
 // Service worker: keeps the app usable offline and serves saved images for favorites.
-const SHELL = 'gw-shell-v1';
+const SHELL = 'gw-shell-v2';
 const OFFLINE = 'gw-offline'; // images and wiki styles saved with favorites
 const FILES = ['./', 'index.html', 'app.js', 'style.css', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png'];
@@ -25,7 +25,7 @@ self.addEventListener('fetch', e => {
     e.respondWith((async () => {
       const c = await caches.open(SHELL);
       try {
-        const r = await fetch(req);
+        const r = await fetch(req.url, { cache: 'no-cache' }); // always check for a newer version
         if (r.ok) c.put(req, r.clone());
         return r;
       } catch {
