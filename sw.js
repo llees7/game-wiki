@@ -1,5 +1,5 @@
 // Service worker: keeps the app usable offline and serves saved images for favorites.
-const SHELL = 'gw-shell-v2';
+const SHELL = 'gw-shell-v3';
 const OFFLINE = 'gw-offline'; // images and wiki styles saved with favorites
 const FILES = ['./', 'index.html', 'app.js', 'style.css', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png'];

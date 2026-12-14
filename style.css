@@ -113,3 +113,7 @@ a.item:hover, a.item:focus { background: var(--panel2); outline: none; }
   background: #2e3644; color: var(--text); padding: 10px 18px; border-radius: 999px; z-index: 20;
   box-shadow: 0 6px 20px rgba(0,0,0,.4); font-size: 14px; max-width: 90vw;
 }
+
+#glinks .chips { padding-top: 0; }
+#glinks a.chip { color: var(--text); text-decoration: none; }
+#glinks .group-head { padding-bottom: 6px; }

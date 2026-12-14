@@ -216,13 +216,19 @@ function parseQuery(q) {
   return { targets: wikis, term: q.trim(), scoped: false };
 }
 
-let searchCtrl;
-let searchTimer;
-async function runSearch() {
+// Two search boxes share this code: the main Search tab and the Guides tab.
+const MODES = {
+  search: { input: '#q', chips: '#chips', results: '#results', base: '#/' },
+  guides: { input: '#gq', chips: '#gchips', results: '#gresults', base: '#/guides' },
+};
+const searchCtrl = {};
+const searchTimer = {};
+async function runSearch(mode = 'search') {
+  if (mode === 'guides') return runGuides();
   const q = $('#q').value;
   history.replaceState(null, '', q ? '#/?q=' + encodeURIComponent(q) : '#/');
-  renderChips();
-  searchCtrl?.abort();
+  renderChips(mode);
+  searchCtrl[mode]?.abort();
   const res = $('#results');
   if (!wikis.length) {
     res.innerHTML = `<div class="empty"><b>Your library is empty</b>Add the wikis for the games you play, then search them all from here.<br><a class="pill" href="#/wikis">Add a wiki</a></div>`;
@@ -235,8 +241,8 @@ async function runSearch() {
       : `<div class="hint">Search all your wikis at once, or tap a game above to search just that one.<br>Tip: type <code>${esc(wikis[0].name)}: something</code> to do the same thing from the keyboard.</div>`;
     return;
   }
-  searchCtrl = new AbortController();
-  const { signal } = searchCtrl;
+  searchCtrl[mode] = new AbortController();
+  const { signal } = searchCtrl[mode];
   const limit = targets.length === 1 ? 25 : 6;
   const sections = targets.map(w => ({ w, status: 'loading', items: [] }));
   renderResults(sections, targets.length > 1);
@@ -264,12 +270,12 @@ function snippetHtml(s) {
   return out;
 }
 
-function renderResults(sections, many) {
+function renderResults(sections, many, mode = 'search') {
   // Wikis with results first, then ones still loading, then empty ones.
   const rank = s => (s.items.length ? 0 : s.status === 'loading' ? 1 : 2);
   const sorted = many ? [...sections].sort((a, b) => rank(a) - rank(b)) : sections;
   let first = true;
-  $('#results').innerHTML = sorted.map(s => {
+  $(MODES[mode].results).innerHTML = sorted.map(s => {
     let body;
     if (s.status === 'loading') body = `<div class="status">Searching…</div>`;
     else if (s.status === 'error') body = `<div class="status err">${esc(s.error)}</div>`;
@@ -281,27 +287,121 @@ function renderResults(sections, many) {
         <div class="title">${esc(it.title)}</div><div class="snip">${snippetHtml(it.snippet)}</div></div></a>`;
     }).join('');
     const more = many && s.items.length >= 6
-      ? `<a class="more" href="#" data-scope="${esc(s.w.name)}">More from ${esc(s.w.name)}</a>` : '';
+      ? `<a class="more" href="#" data-scope="${esc(s.w.name)}" data-mode="${mode}">More from ${esc(s.w.name)}</a>` : '';
     return `<div class="group"><div class="group-head"><img class="wiki-icon" src="${esc(s.w.icon)}" alt="" onerror="this.style.visibility='hidden'">${esc(s.w.name)}${more}</div>
       <div class="list">${body}</div></div>`;
   }).join('');
 }
 
-function renderChips() {
-  const { targets, scoped } = parseQuery($('#q').value);
-  const box = $('#chips');
+function renderChips(mode = 'search') {
+  const { targets, scoped } = parseQuery($(MODES[mode].input).value);
+  const box = $(MODES[mode].chips);
   if (!wikis.length) { box.innerHTML = ''; return; }
-  box.innerHTML = `<button class="chip ${scoped ? '' : 'on'}" data-scope="">All wikis</button>` +
-    wikis.map(w => `<button class="chip ${scoped && targets.includes(w) ? 'on' : ''}" data-scope="${esc(w.name)}">
+  box.innerHTML = `<button class="chip ${scoped ? '' : 'on'}" data-scope="" data-mode="${mode}">All wikis</button>` +
+    wikis.map(w => `<button class="chip ${scoped && targets.includes(w) ? 'on' : ''}" data-scope="${esc(w.name)}" data-mode="${mode}">
       <img src="${esc(w.icon)}" alt="" onerror="this.remove()">${esc(w.name)}</button>`).join('');
 }
 
-function setScope(name) {
-  const input = $('#q');
+function setScope(name, mode = 'search') {
+  const input = $(MODES[mode].input);
   const { term } = parseQuery(input.value);
   input.value = name ? `${name}: ${term}` : term;
   input.focus();
-  runSearch();
+  runSearch(mode);
+}
+
+// ---------- guides ----------
+const GUIDE_WORDS = /guide|walkthrough|tutorial|strateg|mission|quest|how to|tips/i;
+
+// Some wikis keep guides in their own section (Terraria has "Guide:", Minecraft has "Tutorial:").
+async function guideNamespaces(w, signal) {
+  if (w.guideNs) return w.guideNs;
+  try {
+    const j = await mw(w.api, { action: 'query', meta: 'siteinfo', siprop: 'namespaces' }, { signal });
+    w.guideNs = Object.values(j.query.namespaces)
+      .filter(n => n.id > 0 && n.id % 2 === 0 && /guide|walkthrough|tutorial|strateg/i.test(n.name)).map(n => n.id);
+    if (wikiById(w.id)) saveWikis();
+    return w.guideNs;
+  } catch {
+    return [];
+  }
+}
+
+async function findGuides(w, term, limit, signal) {
+  const ns = await guideNamespaces(w, signal);
+  const search = (srsearch, extra = {}) => mw(w.api,
+    { action: 'query', list: 'search', srsearch, srlimit: limit, srprop: 'snippet', ...extra }, { signal })
+    .then(j => j.query?.search || []).catch(e => { if (signal.aborted) throw e; return []; });
+  const jobs = [];
+  if (ns.length) {
+    jobs.push(term
+      ? search(term, { srnamespace: ns.join('|') })
+      : mw(w.api, { action: 'query', list: 'allpages', apnamespace: ns[0], aplimit: limit, apfilterredir: 'nonredirects' }, { signal })
+        .then(j => (j.query?.allpages || []).map(p => ({ title: p.title, snippet: '' }))).catch(() => []));
+  }
+  jobs.push(search(`intitle:walkthrough ${term}`.trim()), search(`intitle:guide ${term}`.trim()));
+  // Plain search too, keeping only results that read like guides (Fandom has mission walkthroughs this way).
+  if (term) jobs.push(search(`${term} walkthrough`).then(r => r.filter(x => GUIDE_WORDS.test(x.title + ' ' + x.snippet))));
+  const lists = await Promise.all(jobs);
+  const seen = new Set();
+  const out = [];
+  for (const it of lists.flat()) {
+    if (seen.has(it.title) || /\/[a-z]{2}(-[a-z]+)?$/.test(it.title)) continue; // skip duplicates and translations like "Guide/ja"
+    seen.add(it.title);
+    out.push(it);
+  }
+  return out.slice(0, limit);
+}
+
+async function runGuides() {
+  const mode = 'guides';
+  const q = $('#gq').value;
+  history.replaceState(null, '', q ? '#/guides?q=' + encodeURIComponent(q) : '#/guides');
+  renderChips(mode);
+  searchCtrl[mode]?.abort();
+  const res = $('#gresults');
+  const { targets, term, scoped } = parseQuery(q);
+  renderLinkOuts(scoped ? targets[0].name : '', term);
+  if (!wikis.length) {
+    res.innerHTML = `<div class="hint">Add a wiki to search its guides and walkthroughs here. The links above work without one.</div>`;
+    return;
+  }
+  if (!term && !scoped) {
+    res.innerHTML = `<div class="hint">Search for guides and walkthroughs on your wikis, like <code>${esc(wikis[0].name)}: bosses</code>. Tap a game to see its guides.</div>`;
+    return;
+  }
+  searchCtrl[mode] = new AbortController();
+  const { signal } = searchCtrl[mode];
+  const limit = targets.length === 1 ? 25 : 6;
+  const sections = targets.map(w => ({ w, status: 'loading', items: [] }));
+  renderResults(sections, targets.length > 1, mode);
+  await Promise.all(sections.map(async s => {
+    try {
+      s.items = await findGuides(s.w, term, limit, signal);
+      s.status = 'ok';
+    } catch {
+      if (signal.aborted) return;
+      s.status = 'error';
+      s.error = navigator.onLine ? 'Could not reach this wiki.' : 'You are offline.';
+    }
+    if (!signal.aborted) renderResults(sections, targets.length > 1, mode);
+  }));
+}
+
+// Big guide sites can't be shown inside the app, so these open a search there.
+function renderLinkOuts(game, term) {
+  const box = $('#glinks');
+  const words = [game, term].filter(Boolean).join(' ');
+  if (!words) { box.innerHTML = ''; return; }
+  const enc = encodeURIComponent;
+  const links = [
+    ['GameFAQs', `https://gamefaqs.gamespot.com/search?game=${enc(game || term)}`],
+    ['YouTube', `https://www.youtube.com/results?search_query=${enc(words + ' guide')}`],
+    ['Reddit', `https://www.reddit.com/search/?q=${enc(words)}`],
+    ['Steam guides', `https://www.google.com/search?q=${enc(words + ' guide site:steamcommunity.com/sharedfiles')}`],
+  ];
+  box.innerHTML = `<div class="group-head">Search “${esc(words)}” on</div><div class="chips">` +
+    links.map(([n, u]) => `<a class="chip" href="${esc(u)}" target="_blank" rel="noopener">${n} ↗</a>`).join('') + '</div>';
 }
 
 // ---------- reading a page ----------
@@ -636,12 +736,17 @@ function renderFound(stillLooking) {
 let navCount = 0;
 function route() {
   const h = location.hash || '#/';
-  const views = { search: '#view-search', page: '#view-page', favs: '#view-favs', wikis: '#view-wikis' };
+  const views = { search: '#view-search', guides: '#view-guides', page: '#view-page', favs: '#view-favs', wikis: '#view-wikis' };
   let tab = 'search';
   if (h.startsWith('#/page/')) {
     const [, , id, title] = h.split('/');
     tab = 'page';
     openPage(decodeURIComponent(id), decodeURIComponent(title || ''));
+  } else if (h.startsWith('#/guides')) {
+    tab = 'guides';
+    const q = new URLSearchParams(h.split('?')[1] || '').get('q');
+    if (q !== null && q !== $('#gq').value) $('#gq').value = q;
+    runGuides();
   } else if (h.startsWith('#/favs')) {
     tab = 'favs';
     renderFavs();
@@ -668,21 +773,23 @@ function toast(msg) {
 }
 
 // ---------- wiring ----------
-$('#q').addEventListener('input', () => {
-  clearTimeout(searchTimer);
-  searchTimer = setTimeout(runSearch, 220);
-});
-$('#q').addEventListener('keydown', e => {
-  if (e.key === 'Enter') {
-    e.preventDefault();
-    const first = $('#results a.item');
-    if (first) location.hash = first.getAttribute('href');
-    else { clearTimeout(searchTimer); runSearch(); }
-  }
-});
+for (const [mode, m] of Object.entries(MODES)) {
+  $(m.input).addEventListener('input', () => {
+    clearTimeout(searchTimer[mode]);
+    searchTimer[mode] = setTimeout(() => runSearch(mode), mode === 'guides' ? 350 : 220);
+  });
+  $(m.input).addEventListener('keydown', e => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const first = $(m.results + ' a.item');
+      if (first) location.hash = first.getAttribute('href');
+      else { clearTimeout(searchTimer[mode]); runSearch(mode); }
+    }
+  });
+}
 document.addEventListener('click', e => {
   const scope = e.target.closest('[data-scope]');
-  if (scope) { e.preventDefault(); setScope(scope.dataset.scope); return; }
+  if (scope) { e.preventDefault(); setScope(scope.dataset.scope, scope.dataset.mode || 'search'); return; }
 
   const add = e.target.closest('[data-add]');
   if (add) {
