@@ -157,6 +157,8 @@ function candidatesFor(text) {
     words.filter(x => !small.has(x)).map(x => (/^\d+$/.test(x) ? x : x[0])).join(''),
     noNums.filter(x => !small.has(x)).map(x => x[0]).join(''),
   ];
+  // Each main word too: "Legend of Zelda: Tears of the Kingdom" finds zelda.fandom.com.
+  if (words.length > 1) short.push(...noNums.filter(x => x.length >= 4));
   for (const s of new Set(short)) {
     if (s.length < 3 || slugs.includes(s)) continue;
     out.push(`https://${s}.fandom.com/api.php`, `https://${s}.wiki.gg/api.php`);
@@ -583,24 +585,33 @@ async function findWikis(text) {
   found = [];
   const box = $('#add-results');
   const cands = candidatesFor(text);
+  const known = new Set(DIRECTORY.map(d => d.api));
+  const isUrl = /\.[a-z]{2,}/i.test(text) && !/\s/.test(text.trim());
+  const keyWords = text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/['’]/g, '')
+    .split(/[^a-z0-9]+/).filter(x => x.length >= 3 && !['the', 'and', 'wiki'].includes(x));
   if (!cands.length) { box.innerHTML = ''; return; }
   box.innerHTML = `<div class="status">Looking for wikis…</div>`;
   const seen = new Set();
   const tried = new Set();
-  const check = async c => {
+  const check = async (c, trusted) => {
     if (tried.has(c)) return;
     tried.add(c);
     const w = await probe(c);
     // Skip nearly empty wikis (abandoned copies) so the real one stands out.
     if (token !== findToken || !w || seen.has(w.id) || w.articles < 20) return;
+    // Guessed addresses can land on unrelated wikis, so the name must share a word with the search.
+    const hay = norm(w.sitename + ' ' + new URL(w.server).host);
+    w.score = keyWords.filter(k => hay.includes(k)).length;
+    if (!trusted && !isUrl && !w.score) return;
+    if (trusted) w.score += 2;
     seen.add(w.id);
     found.push(w);
-    found.sort((a, b) => b.articles - a.articles);
+    found.sort((a, b) => b.score - a.score || b.articles - a.articles);
     renderFound(true);
   };
   await Promise.all([
-    ...cands.map(check),
-    wikidataCandidates(text).then(extra => Promise.all(extra.map(check))),
+    ...cands.map(c => check(c, known.has(c))),
+    wikidataCandidates(text).then(extra => Promise.all(extra.map(c => check(c, true)))),
   ]);
   if (token === findToken) renderFound(false);
 }
