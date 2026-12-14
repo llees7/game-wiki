@@ -14,6 +14,7 @@ const DIRECTORY = [
   { keys: ['minecraft'], api: 'https://minecraft.wiki/api.php' },
   { keys: ['stardewvalley', 'stardew'], api: 'https://stardewvalleywiki.com/mediawiki/api.php' },
   { keys: ['pokemon', 'pokopia', 'bulbapedia'], api: 'https://bulbapedia.bulbagarden.net/w/api.php' },
+  { keys: ['pokopia', 'pokemonpokopia'], api: 'https://pokemon-pokopia.fandom.com/api.php' },
   { keys: ['factorio'], api: 'https://wiki.factorio.com/api.php' },
   { keys: ['runescape', 'rs3'], api: 'https://runescape.wiki/api.php' },
   { keys: ['oldschoolrunescape', 'osrs', 'runescape'], api: 'https://oldschool.runescape.wiki/api.php' },
@@ -539,7 +540,8 @@ async function findWikis(text) {
   const seen = new Set();
   await Promise.all(cands.map(async c => {
     const w = await probe(c);
-    if (token !== findToken || !w || seen.has(w.id)) return;
+    // Skip nearly empty wikis (abandoned copies) so the real one stands out.
+    if (token !== findToken || !w || seen.has(w.id) || w.articles < 20) return;
     seen.add(w.id);
     found.push(w);
     found.sort((a, b) => b.articles - a.articles);
