@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Game Wiki</title>
+  <meta name="theme-color" content="#14181f">
+  <meta name="description" content="Look things up across all your game wikis in one place.">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><img src="icons/icon-192.png" alt=""> Game Wiki</div>
+    <button id="install" class="pill" hidden>Install app</button>
+  </header>
+
+  <main>
+    <section id="view-search" class="view">
+      <div class="searchbar">
+        <input id="q" type="search" placeholder="Search, or try “Terraria: hooks”" autocomplete="off" spellcheck="false" enterkeyhint="search" aria-label="Search">
+      </div>
+      <div id="chips" class="chips"></div>
+      <div id="results"></div>
+    </section>
+
+    <section id="view-page" class="view" hidden>
+      <div class="page-head">
+        <button id="back" class="icon" aria-label="Back">←</button>
+        <div class="page-titles">
+          <div id="page-wiki" class="muted small"></div>
+          <h1 id="page-title"></h1>
+        </div>
+        <button id="star" class="icon star" aria-label="Save to favorites">☆</button>
+      </div>
+      <div class="page-actions">
+        <a id="on-wiki" target="_blank" rel="noopener">View on wiki ↗</a>
+        <span id="page-note" class="muted small"></span>
+      </div>
+      <div id="page-body"></div>
+    </section>
+
+    <section id="view-favs" class="view" hidden>
+      <h2>Favorites</h2>
+      <div id="favs"></div>
+    </section>
+
+    <section id="view-wikis" class="view" hidden>
+      <h2>My wikis</h2>
+      <div id="my-wikis"></div>
+      <h3>Add a wiki</h3>
+      <form id="add-form" class="searchbar">
+        <input id="add-q" placeholder="Game name or wiki link" autocomplete="off" spellcheck="false" aria-label="Game name or wiki link">
+        <button class="pill" type="submit">Find</button>
+      </form>
+      <div id="add-results"></div>
+    </section>
+  </main>
+
+  <nav class="tabs">
+    <a href="#/" data-tab="search"><span class="ti">⌕</span>Search</a>
+    <a href="#/favs" data-tab="favs"><span class="ti">★</span>Favorites</a>
+    <a href="#/wikis" data-tab="wikis"><span class="ti">☰</span>My wikis</a>
+  </nav>
+
+  <div id="toast" role="status" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>
