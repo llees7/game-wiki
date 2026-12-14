@@ -147,7 +147,55 @@ function candidatesFor(text) {
     out.push(`https://${s}.wiki.gg/api.php`, `https://${s}.fandom.com/api.php`,
       `https://${s}.wiki/api.php`, `https://wiki.${s}.com/api.php`, `https://${s}.miraheze.org/w/api.php`);
   }
+  // Wikis often use a shorter name than the game: "Red Dead Redemption 2" lives at reddead.fandom.com.
+  const noNums = words.filter(x => !/^\d+$/.test(x) && !/^(i|ii|iii|iv|v|vi)$/.test(x));
+  const small = new Set(['the', 'of', 'a', 'and']);
+  const short = [
+    noNums.join(''),
+    noNums.slice(0, 2).join(''),
+    noNums.slice(0, 1).join(''),
+    words.filter(x => !small.has(x)).map(x => (/^\d+$/.test(x) ? x : x[0])).join(''),
+    noNums.filter(x => !small.has(x)).map(x => x[0]).join(''),
+  ];
+  for (const s of new Set(short)) {
+    if (s.length < 3 || slugs.includes(s)) continue;
+    out.push(`https://${s}.fandom.com/api.php`, `https://${s}.wiki.gg/api.php`);
+  }
   return [...new Set(out)];
+}
+
+// Wikidata (the database behind Wikipedia) often lists a game's wikis.
+async function wikidataCandidates(text) {
+  try {
+    const q = text.trim();
+    if (q.length < 3 || /\.[a-z]{2,}/i.test(q)) return [];
+    const s = await mw('https://www.wikidata.org/w/api.php',
+      { action: 'wbsearchentities', search: q, language: 'en', type: 'item', limit: 5 }, { timeout: 6000 });
+    const ids = (s.search || []).filter(r => /game|franchise|series/i.test(r.description || '')).slice(0, 2).map(r => r.id);
+    if (!ids.length) return [];
+    const e = await mw('https://www.wikidata.org/w/api.php',
+      { action: 'wbgetentities', ids: ids.join('|'), props: 'claims' }, { timeout: 6000 });
+    const qn = norm(q);
+    const out = [];
+    for (const ent of Object.values(e.entities || {})) {
+      const claims = ent.claims || {};
+      for (const c of claims.P6262 || []) { // Fandom article ID, like "minecraft:Minecraft"
+        const v = c.mainsnak?.datavalue?.value || '';
+        const sub = v.split(':')[0];
+        if (!sub || sub.includes('.')) continue; // other languages
+        const sn = norm(sub);
+        // Only wikis about this game, not general ones like "video-games".
+        if (sn.length >= 3 && (qn.startsWith(sn) || sn.startsWith(qn.slice(0, 5)))) out.push(`https://${sub}.fandom.com/api.php`);
+      }
+      for (const c of claims.P973 || []) { // "described at URL"
+        const v = c.mainsnak?.datavalue?.value || '';
+        if (/wiki/i.test(v)) out.push(...candidatesFor(v).slice(0, 2));
+      }
+    }
+    return out.slice(0, 12);
+  } catch {
+    return [];
+  }
 }
 
 // ---------- search ----------
@@ -538,7 +586,10 @@ async function findWikis(text) {
   if (!cands.length) { box.innerHTML = ''; return; }
   box.innerHTML = `<div class="status">Looking for wikis…</div>`;
   const seen = new Set();
-  await Promise.all(cands.map(async c => {
+  const tried = new Set();
+  const check = async c => {
+    if (tried.has(c)) return;
+    tried.add(c);
     const w = await probe(c);
     // Skip nearly empty wikis (abandoned copies) so the real one stands out.
     if (token !== findToken || !w || seen.has(w.id) || w.articles < 20) return;
@@ -546,7 +597,11 @@ async function findWikis(text) {
     found.push(w);
     found.sort((a, b) => b.articles - a.articles);
     renderFound(true);
-  }));
+  };
+  await Promise.all([
+    ...cands.map(check),
+    wikidataCandidates(text).then(extra => Promise.all(extra.map(check))),
+  ]);
   if (token === findToken) renderFound(false);
 }
 
